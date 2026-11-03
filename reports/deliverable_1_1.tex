@@ -1,0 +1,147 @@
+\documentclass[11pt]{article}
+
+% ---------- Packages ----------
+\usepackage[margin=1in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{enumitem}                 % control list labels (a., b., ...)
+\usepackage{titlesec}                 % section heading style
+\usepackage[hidelinks]{hyperref}      % clickable links and DOIs
+\usepackage{url}
+
+% Section headings like "1. Problem Definition"
+\titleformat{\section}{\large\bfseries}{\thesection.}{0.5em}{}
+\titlespacing*{\section}{0pt}{1.2em}{0.5em}
+
+\setlength{\parskip}{0.5em}
+\setlength{\parindent}{0pt}
+
+\begin{document}
+
+% ---------- Header block ----------
+\begin{flushleft}
+Jia Johnson \\
+EEE6778 -- Applied Machine Learning II \\
+Fall 2026 \\
+\textbf{Project Deliverable 1.1}
+\end{flushleft}
+
+% ---------- 1 ----------
+\section{Problem Definition}
+
+Small pelagic forage fish have received an increased amount of attention
+because of the critical role they play in marine food webs. Gulf menhaden,
+specifically, are one of the most economically and ecologically important
+species in the Gulf of America. They support a large
+commercial fishery and transport plankton energy to predatory marine species.
+Gulf menhaden's food supply is dependent on phytoplankton fueled by
+Mississippi River nutrients, so the type and composition of phytoplankton
+blooms shape where menhaden occur.
+
+Previous technology has allowed researchers to investigate phytoplankton
+blooms with multispectral satellite imagery. However, this type of imagery is
+limited by the number of wavelength bands the sensor can capture, allowing
+researchers to see only broad estimates of phytoplankton. NASA's Plankton,
+Aerosol, Cloud, ocean Ecosystem (PACE) mission provides hyperspectral coverage
+of Earth. The Ocean Color Instrument (OCI), the main sensor on the satellite,
+captures the full spectrum and can pull apart overlapping signals. This allows
+researchers to identify phytoplankton community composition, distinguish
+colored dissolved organic matter from phytoplankton, and apply better
+atmospheric correction.
+
+The concept for this project is based on a project proposal for my PhD
+program in Fisheries and Aquatic Sciences with Dr.~Dave Chagaris.
+
+% ---------- 2 ----------
+\section{Proposed Solution}
+
+The objective of this project is to train a convolutional neural network to
+predict Gulf menhaden presence or absence at survey stations on the
+Louisiana--Mississippi Shelf from NASA's PACE data. My research question asks
+whether hyperspectral surface reflectance, which carries information about
+phytoplankton composition and river plume properties, improves prediction of
+Gulf menhaden occurrence.
+
+% ---------- 3 ----------
+\section{Data Plan}
+
+The main data source will be NASA's PACE, distributed through NASA's Ocean
+Biology Distributed Active Archive Center (OB.DAAC); data are already
+available for 2024 and 2025. The second data source will be the trawl surveys
+of the National Oceanic and Atmospheric Administration's Southeast Area
+Monitoring and Assessment Program (SEAMAP).
+
+% ---------- 4 ----------
+\section{Technology and Approach}
+
+The project will combine satellite ocean color with fisheries survey data.
+Each survey station will become one example: the input is what PACE observed
+around that station during the survey month, and the label is whether Gulf
+menhaden were caught there. The tools and methods were chosen to fit
+high-dimensional satellite input, a small labeled dataset, and samples that
+are strongly correlated because they are close in space and time.
+
+\begin{enumerate}[label=\alph*.]
+  \item Everything will run in Python. NASA's \texttt{earthaccess} library
+        downloads PACE data directly, and PyTorch will be used for the neural
+        network. All data sources are public, so the project does not depend
+        on data requests that might not be fulfilled in time.
+  \item Principal component analysis (PCA) will compress each spectrum to
+        about 10 components while keeping most of the variation. Because PCA
+        is linear, its components can be mapped back to wavelengths
+        afterward, which keeps the model interpretable.
+  \item The baseline models will be logistic regression and random forest.
+        These will use only conventional ocean color summaries (mean
+        chlorophyll), temperature, river discharge, and season. They
+        represent what can be done without hyperspectral data or deep
+        learning.
+  \item A convolutional neural network (CNN) will be the main model. Because
+        CNNs are designed for gridded inputs where nearby pixels are related,
+        the CNN can pick up spatial structure that a single-pixel average
+        misses. The network will be kept small because of the limited sample
+        size.
+\end{enumerate}
+
+% ---------- 5 ----------
+\section{Innovation}
+
+This project is innovative because it applies a new kind of satellite data to
+a fisheries question. PACE data were released in 2024, and OCI is the first
+NASA ocean color sensor to measure reflectance across about 172 wavelengths.
+Because the data are so new, their value for predicting fish distributions is
+just beginning to be tested. This project will also benefit my future
+research by serving as a foundation for a broader research question.
+
+% ---------- 6 ----------
+\section{Anticipated Challenges and Risk Mitigation}
+
+\begin{enumerate}[label=\alph*.]
+  \item One challenge with the SEAMAP dataset is that there are very few
+        menhaden-positive samples. Because menhaden are schooling fish, bottom
+        trawling is not the most reliable way to catch them. Many stations
+        will have zero catch, and positives may be too few to train or
+        evaluate reliably. To mitigate this, I will investigate sample counts
+        before modeling, and the target will be presence/absence rather than
+        abundance.
+  \item Another challenge is that the dataset is small, which creates risks
+        of overfitting and misleading scores. With only about two years of
+        data and a few hundred stations, the network can easily memorize the
+        training set. Neighboring stations from the same survey are also very
+        similar, so a random train/test split would overstate accuracy. To
+        mitigate this, the CNN is kept small, the bands are compressed to
+        about 10 PCA components, and flips and rotations augment the patches.
+\end{enumerate}
+
+% ---------- 7 ----------
+\section{Potential Impact and Feasibility}
+
+This project would benefit fisheries scientists and managers. If this initial
+test shows that hyperspectral data improves prediction of where menhaden
+occur, it could eventually support planning and ecosystem-based fisheries
+management. It can also benefit ocean color research by applying PACE data
+to marine resources. A model that cannot predict Gulf menhaden presence or
+absence would still be valuable, because the workflow for investigating the
+data and developing a CNN on satellite imagery for a fisheries question is
+applicable to future work in fisheries science.
+
+\end{document}
