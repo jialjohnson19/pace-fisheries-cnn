@@ -1,0 +1,31 @@
+# --- Raw data: never commit (large, re-downloadable) ---
+# Ignore everything inside raw_data, but keep the README documenting sources
+data/raw_data/*
+!data/raw_data/README.md
+!data/raw_data/**/README.md
+
+# Large/binary data formats anywhere in the repo
+*.accdb
+*.mdb
+*.laccdb
+*.zip
+*.nc
+*.parquet
+
+# --- Python ---
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+.venv/
+venv/
+
+# --- R ---
+.Rhistory
+.RData
+.Rproj.user/
+rsconnect/
+
+# --- OS / editor ---
+.DS_Store
+Thumbs.db
+.vscode/
