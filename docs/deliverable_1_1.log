@@ -1,10 +1,10 @@
-This is pdfTeX, Version 3.141592653-2.6-1.40.29 (TeX Live 2026) (preloaded format=pdflatex 2026.3.22)  3 NOV 2026 13:50
+This is pdfTeX, Version 3.141592653-2.6-1.40.29 (TeX Live 2026) (preloaded format=pdflatex 2026.3.22)  9 NOV 2026 19:40
 entering extended mode
  restricted \write18 enabled.
  file:line:error style messages enabled.
  %&-line parsing enabled.
-**/Users/jialjohnson/Desktop/aml2_project/pace-fisheries-cnn/reports/deliverable_1_1.tex
-(/Users/jialjohnson/Desktop/aml2_project/pace-fisheries-cnn/reports/deliverable_1_1.tex
+**/Users/jialjohnson/Desktop/aml2_project/pace-fisheries-cnn/docs/deliverable_1_1.tex
+(/Users/jialjohnson/Desktop/aml2_project/pace-fisheries-cnn/docs/deliverable_1_1.tex
 LaTeX2e <2025-11-01>
 L3 programming layer <2026-01-19>
 (/usr/local/texlive/2026/texmf-dist/tex/latex/base/article.cls
@@ -281,12 +281,12 @@ Package rerunfilecheck Info: File `deliverable_1_1.out' has not changed.
  ) 
 Here is how much of TeX's memory you used:
  8992 strings out of 467525
- 138886 string characters out of 5418982
+ 138877 string characters out of 5418982
  566929 words of memory out of 5000000
  37830 multiletter control sequences out of 15000+600000
  641091 words of font info for 47 fonts, out of 8000000 for 9000
  1141 hyphenation exceptions out of 8191
- 75i,5n,79p,382b,580s stack positions out of 10000i,1000n,20000p,200000b,200000s
+ 75i,5n,79p,379b,580s stack positions out of 10000i,1000n,20000p,200000b,200000s
 </usr/local/texlive/2026/texmf-dist/fonts/type1/public/lm/lmbx10.pfb></usr/local/texlive/2026/texmf-dist/fonts/type1/public/lm/lmbx12.pfb></usr/local/texlive/2026/texmf-dist/fonts/type1/public/lm/lmr10.pfb></usr/local/texlive/2026/texmf-dist/fonts/type1/public/lm/lmtt10.pfb>
 Output written on deliverable_1_1.pdf (2 pages, 114319 bytes).
 PDF statistics:

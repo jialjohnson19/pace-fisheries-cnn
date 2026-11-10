@@ -1,6 +1,6 @@
 # --- Raw data: never commit (large, re-downloadable) ---
 # Ignore everything inside raw_data, but keep the README documenting sources
-raw_data/**
+data/raw_data/**
 !raw_data/**/
 !raw_data/**/README.md
 

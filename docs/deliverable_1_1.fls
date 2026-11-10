@@ -1,8 +1,8 @@
-PWD /Users/jialjohnson/Desktop/aml2_project/pace-fisheries-cnn/reports
+PWD /Users/jialjohnson/Desktop/aml2_project/pace-fisheries-cnn/docs
 INPUT /usr/local/texlive/2026/texmf.cnf
 INPUT /usr/local/texlive/2026/texmf-dist/web2c/texmf.cnf
 INPUT /usr/local/texlive/2026/texmf-var/web2c/pdftex/pdflatex.fmt
-INPUT /Users/jialjohnson/Desktop/aml2_project/pace-fisheries-cnn/reports/deliverable_1_1.tex
+INPUT /Users/jialjohnson/Desktop/aml2_project/pace-fisheries-cnn/docs/deliverable_1_1.tex
 OUTPUT deliverable_1_1.log
 INPUT /usr/local/texlive/2026/texmf-dist/tex/latex/base/article.cls
 INPUT /usr/local/texlive/2026/texmf-dist/tex/latex/base/article.cls
