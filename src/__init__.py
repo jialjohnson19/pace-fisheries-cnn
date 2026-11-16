@@ -1,0 +1,1 @@
+"""Shared modules for the PACE menhaden CNN: model definition and patch utilities."""

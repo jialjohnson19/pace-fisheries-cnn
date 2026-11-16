@@ -1,0 +1,25 @@
+# Data access
+earthaccess
+
+# Data handling
+numpy
+pandas
+xarray
+netcdf4
+h5netcdf
+h5py
+
+# Plotting and maps
+matplotlib
+cartopy
+
+# Modeling and evaluation
+torch
+scikit-learn
+
+# Interface
+gradio
+
+# Notebooks
+ipykernel
+ipywidgets
