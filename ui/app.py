@@ -6,7 +6,7 @@ Run from the project root:
 Then open the local URL printed in the terminal.
 
 Tab 1 (SEAMAP tow) works from data/clean_data alone.
-Tab 2 (Any location & date) also needs the cropped PACE composites in
+Tab 2 (Any location) also needs the cropped PACE composites in
 data/raw_data/pace/pace_aop_shelf/ (see README for how to download them).
 """
 import sys
@@ -47,6 +47,34 @@ X_HYPER, X_MULTI, WL = patches["X_hyper"], patches["X_multi"], patches["waveleng
 
 OOF = pd.read_csv(OOF_FILE).set_index("patch_idx") if OOF_FILE.exists() else None
 COMPS = composite_index(PACE_DIR) if PACE_DIR.exists() else pd.DataFrame()
+COVERAGE_FILE = ROOT / "data" / "raw_data" / "pace" / "pace_coverage_shelf.csv"
+
+
+def build_composite_labels():
+    """Dropdown labels for every available composite, in date order:
+    '2025-06-02 to 2025-06-09 (64% valid)'. Coverage comes from the
+    download's coverage table, when present."""
+    if COMPS.empty:
+        return {}
+    cov = {}
+    if COVERAGE_FILE.exists():
+        c = pd.read_csv(COVERAGE_FILE)
+        cov = dict(zip(c["file"], c["valid_frac"]))
+    labels = {}
+    for r in COMPS.sort_values("start").itertuples():
+        frac = cov.get(r.path.name.replace("_shelf.nc", ".nc"))
+        extra = f" ({frac:.0%} valid)" if frac is not None else ""
+        labels[f"{r.start.date()} to {r.end.date()}{extra}"] = r.path
+    return labels
+
+
+COMP_LABELS = build_composite_labels()
+
+
+def label_for_date(date):
+    """Dropdown label of the composite containing `date` (for examples), or None."""
+    path = find_composite(COMPS, date) if not COMPS.empty else None
+    return next((k for k, v in COMP_LABELS.items() if v == path), None)
 
 # Dropdown labels: date, station, location (observed outcome is revealed after predicting)
 TOW_LABELS = {
@@ -152,23 +180,18 @@ def predict_tow(label):
     return text, patch_figure(X_HYPER[pidx], WL)
 
 
-# --- Tab 2: predict any location and date ---------------------------------
-def predict_location(date_str, lat, lon):
-    if COMPS.empty:
+# --- Tab 2: predict any location for a chosen composite --------------------
+def predict_location(comp_label, lat, lon):
+    if not COMP_LABELS:
         return ("PACE composites not found in `data/raw_data/pace/pace_aop_shelf/`. "
                 "Download them with `setup.ipynb` (see README)."), None, None
-    try:
-        date = pd.to_datetime(date_str)
-    except (ValueError, TypeError):
-        return "Enter the date as YYYY-MM-DD.", None, None
-    if not (LAT_S <= lat <= LAT_N and LON_W <= lon <= LON_E):
+    if comp_label not in COMP_LABELS:
+        return "Choose a PACE composite from the list.", None, None
+    if lat is None or lon is None or not (LAT_S <= lat <= LAT_N and LON_W <= lon <= LON_E):
         return (f"Location must be inside the study area: {LAT_S}–{LAT_N}°N, "
                 f"{abs(LON_E)}–{abs(LON_W)}°W (enter longitude as negative)."), None, None
 
-    path = find_composite(COMPS, date)
-    if path is None:
-        return (f"No PACE composite covers {date.date()}. Available: "
-                f"{COMPS['start'].min().date()} to {COMPS['end'].max().date()}."), None, None
+    path = COMP_LABELS[comp_label]
 
     patch = extract_patch(path, lat, lon)
     rrs = patch["rrs"]
@@ -215,11 +238,14 @@ with gr.Blocks(title="Menhaden PACE Prototype") as demo:
         out1_plot = gr.Plot(label="Patch and spectrum")
         btn1.click(predict_tow, inputs=tow, outputs=[out1_text, out1_plot])
 
-    with gr.Tab("Any location & date"):
-        gr.Markdown("Enter a date and location on the shelf. The app finds the 8-day PACE composite "
-                    "covering that date and predicts from the surrounding patch.")
+    with gr.Tab("Any location"):
+        gr.Markdown("Choose an 8-day PACE composite and a location on the shelf. The list shows every "
+                    "available composite with the share of the study area that has valid data, "
+                    "so you can pick a clear week.")
+        default_comp = label_for_date("2025-06-05") or (next(iter(COMP_LABELS)) if COMP_LABELS else None)
         with gr.Row():
-            date_in = gr.Textbox(label="Date (YYYY-MM-DD)", value="2025-06-05")
+            comp_in = gr.Dropdown(choices=list(COMP_LABELS), value=default_comp,
+                                  label="PACE 8-day composite (date range, % valid)", scale=2)
             lat_in = gr.Number(label="Latitude (°N)", value=29.0, minimum=LAT_S, maximum=LAT_N)
             lon_in = gr.Number(label="Longitude (°E; negative = west)", value=-89.5,
                                minimum=LON_W, maximum=LON_E)
@@ -227,12 +253,15 @@ with gr.Blocks(title="Menhaden PACE Prototype") as demo:
         out2_text = gr.Markdown()
         out2_patch = gr.Plot(label="Patch and spectrum")
         out2_map = gr.Plot(label="Location in the composite")
-        btn2.click(predict_location, inputs=[date_in, lat_in, lon_in],
+        btn2.click(predict_location, inputs=[comp_in, lat_in, lon_in],
                    outputs=[out2_text, out2_patch, out2_map])
-        gr.Examples(
-            examples=[["2025-06-05", 29.0, -89.5], ["2024-10-25", 29.5, -93.2], ["2025-06-05", 28.2, -91.5]],
-            inputs=[date_in, lat_in, lon_in],
-        )
+
+        # Examples built from composites that actually exist on disk
+        examples = [[label_for_date(d), la, lo] for d, la, lo in
+                    [("2025-06-05", 29.0, -89.5), ("2024-10-25", 29.5, -93.2), ("2025-06-05", 28.2, -91.5)]]
+        examples = [e for e in examples if e[0] is not None]
+        if examples:
+            gr.Examples(examples=examples, inputs=[comp_in, lat_in, lon_in])
 
 if __name__ == "__main__":
     demo.launch()
