@@ -1,13 +1,16 @@
 """
-Gulf Menhaden Presence from PACE: interactive prototype (Gradio)
+Gulf Menhaden Habitat from PACE Ocean Color: interactive prototype (Gradio)
 
 Run from the project root:
     python ui/app.py
 Then open the local URL printed in the terminal.
 
-Tab 2 (Validation) works from data/clean_data alone.
+Tab 2 (Validation against survey tows) works from data/clean_data alone.
 Tab 1 (Map prediction) also needs the cropped PACE composites in
 data/raw_data/pace/pace_aop_shelf/ (see README for how to download them).
+
+Design goal: readable by a scientifically literate non-specialist. The main screen
+summarizes scores as low / moderate / high likelihood; details are collapsible.
 """
 import sys
 import random
@@ -21,7 +24,6 @@ import torch
 import matplotlib
 matplotlib.use("Agg")                     # render figures off-screen for the web app
 import matplotlib.pyplot as plt
-# Clean sans-serif for plots; uses the first font installed on this machine
 plt.rcParams.update({
     "font.family": "sans-serif",
     "font.sans-serif": ["Inter", "Helvetica Neue", "Helvetica", "Arial", "DejaVu Sans"],
@@ -47,6 +49,9 @@ LON_W, LON_E, LAT_S, LAT_N = -94.0, -88.0, 27.5, 30.5
 LOW_COVERAGE = 0.25
 MAP_W, MAP_H = 900, 450                                        # clickable map size in pixels (2:1 like the 6°×3° box)
 
+# Score bands shown to users instead of raw decimals
+LOW_CUT, HIGH_CUT = 0.35, 0.65
+
 # --- Load models, reference spectra, and tow data once at startup ------
 MODELS = {t: load_model(MODEL_DIR / f"menhaden_cnn_{t}.pt") for t in ["hyper", "multi"]}
 REF = np.load(MODEL_DIR / "reference_spectra.npz")
@@ -62,12 +67,25 @@ COMPS = composite_index(PACE_DIR) if PACE_DIR.exists() else pd.DataFrame()
 
 AUC_H = MODELS["hyper"][1]["cv_roc_auc"][0]
 AUC_M = MODELS["multi"][1]["cv_roc_auc"][0]
+AUC_MEAN = (AUC_H + AUC_M) / 2
+N_TOWS = len(meta)
+
+
+def cloud_words(frac):
+    """Plain description of how much of the study area had usable data that week.
+    About 75% is the practical maximum, because land never has ocean data."""
+    if frac is None:
+        return ""
+    if frac >= 0.60:
+        return "mostly clear"
+    if frac >= 0.40:
+        return "partly cloudy"
+    return "very cloudy"
 
 
 def build_composite_labels():
-    """Dropdown labels for every available composite, in date order:
-    'Jun 2–9, 2025 · 64% clear'. Coverage comes from the download's
-    coverage table, when present."""
+    """Dropdown labels for every available week, in date order:
+    'Jun 02 – Jun 09, 2025 · mostly clear'."""
     if COMPS.empty:
         return {}
     cov = {}
@@ -77,8 +95,8 @@ def build_composite_labels():
     labels = {}
     for r in COMPS.sort_values("start").itertuples():
         frac = cov.get(r.path.name.replace("_shelf.nc", ".nc"))
-        extra = f" · {frac:.0%} clear" if frac is not None else ""
-        labels[f"{r.start:%b %d, %Y} – {r.end:%b %d, %Y}{extra}"] = r.path
+        extra = f" · {cloud_words(frac)} ({frac:.0%} usable)" if frac is not None else ""
+        labels[f"{r.start:%b %d} – {r.end:%b %d, %Y}{extra}"] = r.path
     return labels
 
 
@@ -86,15 +104,15 @@ COMP_LABELS = build_composite_labels()
 
 
 def label_for_date(date):
-    """Dropdown label of the composite containing `date`, or None."""
+    """Dropdown label of the week containing `date`, or None."""
     path = find_composite(COMPS, date) if not COMPS.empty else None
     return next((k for k, v in COMP_LABELS.items() if v == path), None)
 
 
-# Tow dropdown labels: date, station, location (the outcome stays hidden until predicting)
+# Tow dropdown labels: date and place (the outcome stays hidden until predicting)
 def tow_label(r):
-    return (f"{pd.Timestamp(r.START_DATE):%b %d, %Y} · station {int(r.STATIONID)} · "
-            f"{r.DECSLAT:.2f}°N, {abs(r.DECSLON):.2f}°W")
+    return (f"{pd.Timestamp(r.START_DATE):%b %d, %Y} · {r.DECSLAT:.2f}°N, {abs(r.DECSLON):.2f}°W "
+            f"(station {int(r.STATIONID)})")
 
 
 TOW_LABELS = {tow_label(r): int(r.patch_idx) for r in meta.itertuples()}
@@ -111,68 +129,89 @@ def run_model(itype, raw):
     return p, valid
 
 
+def looks_like(rrs, wl):
+    """Plain sentence: is this water's color closer to menhaden or no-menhaden sites?"""
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", category=RuntimeWarning)
+        spec = np.nanmean(rrs, axis=(1, 2))
+    if not np.isfinite(spec).any():
+        return ""
+    spec = np.interp(REF["wavelengths"], wl, spec)
+    d_pres = np.nanmean(np.abs(spec - REF["present_mean"]))
+    d_abs = np.nanmean(np.abs(spec - REF["absent_mean"]))
+    if d_pres < d_abs * 0.85:
+        return "The reflectance spectrum here is closer to the mean spectrum of presence tows."
+    if d_abs < d_pres * 0.85:
+        return "The reflectance spectrum here is closer to the mean spectrum of absence tows."
+    return "The reflectance spectrum here is intermediate between presence and absence tows."
+
+
 # --- Result card (the main thing a user reads) ------------------------------
 GREEN, GRAY, AMBER = "#2e7d5b", "#6b7280", "#b7791f"
 
 
-def headline(p_h, p_m):
-    """One plain-language sentence summarising both models."""
-    if p_h >= 0.5 and p_m >= 0.5:
-        return ("Predicted: menhaden likely present",
-                "Both models find that the ocean color here resembles survey sites where trawls caught "
-                "Gulf menhaden.",
-                GREEN)
-    if p_h < 0.5 and p_m < 0.5:
-        return ("Predicted: menhaden likely absent",
-                "Both models find that the ocean color here resembles survey sites where trawls caught "
-                "no Gulf menhaden.",
-                GRAY)
-    return ("Inconclusive: the models disagree",
-            "One model predicts presence and the other predicts absence, so the evidence at this "
-            "location is mixed.",
-            AMBER)
+def band(p):
+    """Score -> (word, color, one plain sentence)."""
+    if p >= HIGH_CUT:
+        return ("High likelihood", GREEN,
+                "Ocean color here closely resembles sites where SEAMAP trawls caught Gulf menhaden.")
+    if p >= LOW_CUT:
+        return ("Moderate likelihood", AMBER,
+                "Ocean color here shows mixed similarity to sites with and without Gulf menhaden.")
+    return ("Low likelihood", GRAY,
+            "Ocean color here more closely resembles sites where SEAMAP trawls caught no Gulf menhaden.")
 
 
-def score_bar(name, detail, p):
-    color = GREEN if p >= 0.5 else GRAY
+def gauge(p):
+    """One bar with Low / Moderate / High zones and a marker at the score."""
     return f"""
-    <div style="margin:10px 0">
-      <div style="display:flex;justify-content:space-between;font-size:14px">
-        <span><b>{name}</b> <span style="opacity:.7">({detail})</span></span>
-        <span style="font-weight:700;color:{color}">{p:.2f}</span>
+    <div style="margin:12px 0 4px">
+      <div style="position:relative;height:14px;border-radius:7px;overflow:hidden;display:flex">
+        <div style="width:{LOW_CUT*100:.0f}%;background:rgba(107,114,128,.25)"></div>
+        <div style="width:{(HIGH_CUT-LOW_CUT)*100:.0f}%;background:rgba(183,121,31,.25)"></div>
+        <div style="flex:1;background:rgba(46,125,91,.25)"></div>
+        <div style="position:absolute;left:calc({p*100:.0f}% - 3px);top:0;width:6px;height:14px;
+                    border-radius:3px;background:#111"></div>
       </div>
-      <div style="position:relative;height:12px;border-radius:6px;background:rgba(127,127,127,.2);margin-top:4px">
-        <div style="width:{p*100:.0f}%;height:100%;border-radius:6px;background:{color}"></div>
-        <div style="position:absolute;left:50%;top:-3px;width:2px;height:18px;background:rgba(127,127,127,.8)"
-             title="0.5 cut-off"></div>
+      <div style="display:flex;font-size:12px;opacity:.7;margin-top:3px">
+        <span style="width:{LOW_CUT*100:.0f}%">Low</span>
+        <span style="width:{(HIGH_CUT-LOW_CUT)*100:.0f}%;text-align:center">Moderate</span>
+        <span style="flex:1;text-align:right">High</span>
       </div>
-      <div style="display:flex;justify-content:space-between;font-size:11px;opacity:.6">
-        <span>0 · resembles absence</span><span>0.5 threshold</span><span>1 · resembles presence</span></div>
     </div>"""
 
 
-def notice(text, color=AMBER):
-    return (f'<div style="margin-top:12px;padding:10px 12px;border-left:4px solid {color};'
-            f'background:rgba(183,121,31,.08);border-radius:4px;font-size:14px">{text}</div>')
+def view_note(valid):
+    if valid >= 0.75:
+        return f"Data coverage: {valid:.0%} of the patch has usable ocean pixels."
+    if valid >= LOW_COVERAGE:
+        return (f"Data coverage: {valid:.0%} of the patch has usable pixels; cloud, land or quality flags "
+                "mask the rest, so this result is less certain.")
+    return (f"<b>Low data coverage ({valid:.0%} usable pixels).</b> The models were trained only on patches "
+            f"with at least {LOW_COVERAGE:.0%} coverage, so this result is unreliable. Choose a clearer week "
+            "or a location farther offshore.")
 
 
-def result_card(p_h, p_m, valid, extra_html=""):
-    title, sentence, color = headline(p_h, p_m)
+def details_block(rows):
+    """Collapsible technical details inside the card."""
+    items = "".join(f"<li>{r}</li>" for r in rows)
+    return (f"<details style='margin-top:10px;font-size:13px'><summary style='cursor:pointer;opacity:.8'>"
+            f"Technical details</summary><ul style='margin:6px 0 0 18px;opacity:.85'>{items}</ul></details>")
+
+
+def result_card(score, valid, sentence2="", middle_html="", detail_rows=()):
+    word, color, sentence = band(score)
     html = f"""
     <div style="padding:16px 18px;border:1px solid rgba(127,127,127,.3);border-radius:10px">
-      <div style="font-size:22px;font-weight:700;color:{color}">{title}</div>
-      <div style="margin:4px 0 10px;font-size:15px">{sentence}</div>
-      {score_bar("Hyperspectral model", "172 wavelengths", p_h)}
-      {score_bar("Multispectral model", "5 wavelengths", p_m)}
-      <div style="font-size:13px;opacity:.75;margin-top:8px">
-        Usable (cloud-free ocean) pixels in the image patch: <b>{valid:.0%}</b></div>
-    """
-    if valid < LOW_COVERAGE:
-        html += notice("<b>Low data coverage.</b> Fewer than 25% of pixels are usable (the rest are cloud, "
-                       "land, or flagged as poor quality). The models were trained only on better-covered "
-                       "images, so this prediction is unreliable. Choose a clearer week or a location "
-                       "farther offshore.")
-    return html + extra_html + "</div>"
+      <div style="font-size:24px;font-weight:700;color:{color}">{word}</div>
+      <div style="margin:4px 0 2px;font-size:15px">{sentence}</div>
+      {gauge(score)}
+      <div style="font-size:14px;margin-top:8px">{sentence2}</div>
+      <div style="font-size:13px;opacity:.8;margin-top:6px">{view_note(valid)}</div>
+      {middle_html}
+      {details_block(detail_rows) if detail_rows else ""}
+    </div>"""
+    return html
 
 
 def message_card(title, text):
@@ -183,15 +222,15 @@ def message_card(title, text):
 
 # --- Figures -----------------------------------------------------------------
 def patch_figure(rrs, wl):
-    """True-color view of the patch + its mean spectrum vs. reference spectra."""
+    """PACE true-color patch + its reflectance spectrum vs. survey mean spectra."""
     fig, (a1, a2) = plt.subplots(1, 2, figsize=(11, 4.0), gridspec_kw={"width_ratios": [1, 1.6]})
 
-    def band(c):
+    def pick(c):
         return rrs[int(np.argmin(np.abs(wl - c)))]
 
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", category=RuntimeWarning)
-        rgb = np.dstack([band(665), band(555), band(470)])
+        rgb = np.dstack([pick(665), pick(555), pick(470)])
         scale = np.nanpercentile(rgb, 99) if np.isfinite(rgb).any() else 1.0
         rgb = np.clip(np.nan_to_num(rgb / scale, nan=0.0), 0, 1)       # missing pixels show black
         spec = np.nanmean(rrs, axis=(1, 2))
@@ -202,14 +241,12 @@ def patch_figure(rrs, wl):
                  fontsize=10)
     a1.axis("off")
 
-    a2.plot(REF["wavelengths"], REF["absent_mean"], color=GRAY, lw=2,
-            label="Average, tows without menhaden")
-    a2.plot(REF["wavelengths"], REF["present_mean"], color=GREEN, lw=2,
-            label="Average, tows with menhaden")
+    a2.plot(REF["wavelengths"], REF["absent_mean"], color=GRAY, lw=2, label="Mean, absence tows")
+    a2.plot(REF["wavelengths"], REF["present_mean"], color=GREEN, lw=2, label="Mean, presence tows")
     a2.plot(wl, spec, color="black", lw=2, ls="--", label="This location")
-    a2.set_xlabel("Wavelength (nm)   [blue → green → red → near-infrared]")
+    a2.set_xlabel("Wavelength (nm), blue to red")
     a2.set_ylabel("Remote-sensing reflectance, Rrs (sr$^{-1}$)")
-    a2.set_title("Reflectance spectrum (ocean color) compared with survey averages", fontsize=10)
+    a2.set_title("Reflectance spectrum compared with survey means", fontsize=10)
     a2.grid(alpha=0.3)
     a2.legend(fontsize=8)
     fig.tight_layout()
@@ -218,7 +255,7 @@ def patch_figure(rrs, wl):
 
 @lru_cache(maxsize=16)
 def composite_555(path):
-    """Whole-shelf 555 nm image for a composite (cached; used for the clickable map)."""
+    """Whole-shelf green-light image for a week (cached; used for the clickable map)."""
     return extract_patch(path, (LAT_S + LAT_N) / 2, (LON_W + LON_E) / 2)["full555"]
 
 
@@ -257,7 +294,7 @@ def pixel_to_lonlat(x, y, width, height):
     return round(lat, 3), round(lon, 3)
 
 
-# --- Validation tab: compare with real survey tows --------------------------------
+# --- Tab 2: test against real survey tows --------------------------------------
 def filter_tows(year):
     choices = [k for k in TOW_LABELS if year == "All years" or k.split(" · ")[0].endswith(year)]
     return gr.update(choices=choices, value=None)
@@ -270,56 +307,64 @@ def random_tow(year):
 
 def predict_tow(label):
     if not label:
-        return message_card("No tow selected", "Choose a tow from the list, or select <b>Random tow</b>."), None
+        return message_card("No tow selected", "Choose a survey tow from the list, or select <b>Random tow</b>."), None
     pidx = TOW_LABELS[label]
     row = META_BY_IDX.loc[pidx]
     p_h, valid = run_model("hyper", X_HYPER[pidx])
     p_m, _ = run_model("multi", X_MULTI[pidx])
 
+    # Main result = the honest guess, from versions of the models that never saw this survey
+    if OOF is not None:
+        o_h, o_m = OOF.loc[pidx, "CNN hyper"], OOF.loc[pidx, "CNN multi"]
+        score = (o_h + o_m) / 2
+        honest = True
+    else:
+        o_h, o_m = p_h, p_m
+        score = (p_h + p_m) / 2
+        honest = False
+
     caught = row["presence"] == 1
-    # Prefer the out-of-fold score (from a model that never saw this tow) to judge right/wrong
-    if OOF is not None:
-        judge_h, judge_m = OOF.loc[pidx, "CNN hyper"], OOF.loc[pidx, "CNN multi"]
-    else:
-        judge_h, judge_m = p_h, p_m
+    right = (score >= 0.5) == caught
+    word, _, _ = band(score)
+    net = (f"<b style='color:{GREEN}'>present</b> (CPUE {row['cpue_n_per_hr']:.1f} fish per trawl-hour)"
+           if caught else "<b>absent</b> (none caught)")
+    verdict = (f"<span style='color:{GREEN};font-weight:700'>✓ Correct</span>" if right
+               else f"<span style='color:#b42318;font-weight:700'>✗ Incorrect</span>")
 
-    def mark(p):
-        return "✓ correct" if (p >= 0.5) == caught else "✗ incorrect"
-
-    outcome = (f"<b style='color:{GREEN}'>Menhaden present</b>: {row['cpue_n_per_hr']:.1f} fish per hour of trawling "
-               "(catch per unit effort, CPUE)" if caught else "<b>Menhaden absent</b>: none caught in this tow")
-    extra = f"""
+    middle = f"""
       <hr style="margin:14px 0;opacity:.3">
-      <div style="font-size:18px;font-weight:700">SEAMAP survey observation</div>
-      <div style="margin:4px 0 6px;font-size:15px">{outcome}</div>
-      <div style="font-size:14px">Hyperspectral model: {mark(judge_h)} · Multispectral model: {mark(judge_m)}</div>"""
-    if OOF is not None:
-        extra += ("<div style='font-size:12px;opacity:.7;margin-top:6px'>Correct/incorrect is judged using "
-                  "cross-validation: a version of each model trained <i>without</i> this tow (scores "
-                  f"{judge_h:.2f} and {judge_m:.2f}), which shows how the method performs on data it has "
-                  "not seen. The bars above come from the final model, which was trained on this tow, "
-                  "so they will look more accurate than they would on new data.</div>")
-    else:
-        extra += ("<div style='font-size:12px;opacity:.7;margin-top:6px'>This tow was part of the data used "
-                  "to train the model, so results here will look more accurate than they would on new "
-                  "data.</div>")
-    return result_card(p_h, p_m, valid, extra), patch_figure(X_HYPER[pidx], WL)
+      <div style="font-size:17px;font-weight:700">SEAMAP survey observation</div>
+      <div style="margin:4px 0;font-size:15px">Predicted <b>{word.lower()}</b> → observed: menhaden {net}</div>
+      <div style="font-size:16px">{verdict}</div>"""
+    if honest:
+        middle += ("<div style='font-size:12px;opacity:.7;margin-top:6px'>Out-of-fold prediction: scored by "
+                   "models trained without this tow's 8-day composite, so it reflects performance on unseen "
+                   "data.</div>")
+
+    rows = [f"Out-of-fold scores (model never saw this tow): hyperspectral {o_h:.2f}, multispectral {o_m:.2f}",
+            f"Final-model scores (trained on all tows, including this one): hyperspectral {p_h:.2f}, "
+            f"multispectral {p_m:.2f}",
+            f"Usable pixels in the 9 × 9 patch: {valid:.0%}",
+            f"PACE composite: <code>{row['pace_file']}</code>",
+            "Correct/incorrect uses a 0.5 threshold on the mean out-of-fold score"]
+    return (result_card(score, valid, looks_like(X_HYPER[pidx], WL), middle, rows),
+            patch_figure(X_HYPER[pidx], WL))
 
 
-# --- Map prediction tab: any location on the shelf ----------------------------------
+# --- Tab 1: map prediction at any location on the shelf ------------------------
 def predict_location(comp_label, lat, lon):
     if not COMP_LABELS:
         return (message_card("PACE imagery not available",
-                             "This tab needs the PACE composites in "
+                             "This tab needs the PACE images in "
                              "<code>data/raw_data/pace/pace_aop_shelf/</code>. "
                              "Run <code>setup.ipynb</code> to download them (see README)."), None, None)
     if comp_label not in COMP_LABELS:
-        return message_card("No week selected", "Choose an 8-day satellite composite from the list."), None, None
+        return message_card("No composite selected", "Choose an 8-day PACE composite from the list."), None, None
     path = COMP_LABELS[comp_label]
     if lat is None or lon is None or not (LAT_S <= lat <= LAT_N and LON_W <= lon <= LON_E):
         return (message_card("Location outside the study area",
-                             f"Select a point on the map, or enter a latitude between {LAT_S} and {LAT_N} and a "
-                             f"longitude between {LON_W} and {LON_E} (west is negative)."),
+                             "Select a location on the map, or enter a latitude between "
+                             f"{LAT_S} and {LAT_N}°N and a longitude between {LON_W} and {LON_E} (west is negative)."),
                 None, map_image(path))
 
     patch = extract_patch(path, lat, lon)
@@ -331,13 +376,17 @@ def predict_location(comp_label, lat, lon):
 
     if valid == 0:
         return (message_card("No usable ocean pixels at this location",
-                             "The entire image patch is land, cloud, or flagged as poor quality in this "
-                             "composite. Choose a different week, or select a colored area of the map."),
+                             "The patch is entirely land, cloud, or quality-flagged in this composite. "
+                             "Choose a different week, or select a colored area of the map."),
                 fig, img)
 
-    extra = (f"<div style='font-size:12px;opacity:.7;margin-top:6px'>Nearest grid cell "
-             f"{patch['lat']:.3f}°N, {abs(patch['lon']):.3f}°W · <code>{path.name}</code></div>")
-    return result_card(p_h, p_m, valid, extra), fig, img
+    rows = [f"Hyperspectral CNN (172 bands): {p_h:.2f}",
+            f"Multispectral CNN (5 VIIRS-like bands): {p_m:.2f}",
+            f"Headline uses the mean of the two scores; Low < {LOW_CUT} ≤ Moderate < {HIGH_CUT} ≤ High",
+            f"Usable pixels in the 9 × 9 patch: {valid:.0%}",
+            f"Nearest grid cell {patch['lat']:.3f}°N, {abs(patch['lon']):.3f}°W",
+            f"PACE composite: <code>{path.name}</code>"]
+    return result_card((p_h + p_m) / 2, valid, looks_like(rrs, patch["wavelengths"]), "", rows), fig, img
 
 
 def on_map_click(comp_label, evt: gr.SelectData):
@@ -355,51 +404,46 @@ def on_week_change(comp_label, lat, lon):
 
 # --- Text blocks ----------------------------------------------------------------
 INTRO = (
-    "# Gulf Menhaden Habitat Prediction from PACE Ocean Color\n"
-    "Here will be a description of the porject, the models, and how to interpret the results. "
+    "# Gulf Menhaden Habitat from PACE Ocean Color\n"
+    "Gulf menhaden (*Brevoortia patronus*) are planktivorous, schooling fish concentrated on the "
+    "Louisiana–Mississippi shelf, where Mississippi and Atchafalaya river plumes deliver nutrients that "
+    "fuel phytoplankton growth. This tool uses hyperspectral ocean-color data from NASA's PACE satellite "
+    "and convolutional neural networks to estimate how closely conditions at a location resemble sites "
+    "where SEAMAP survey trawls caught menhaden.\n\n"
+    f"**Research prototype.** Cross-validated skill is moderate (ROC-AUC ≈ {AUC_MEAN:.2f}; random = 0.50), "
+    "so results indicate relative habitat similarity, not a forecast of catch."
 )
 
 HOW_TO_READ = f"""
-#### Reading a prediction
-- **The headline** combines both models. If they agree, the prediction is *present* or *absent*;
-  if they disagree, it is *inconclusive*.
-- **The presence score** (0 to 1) shows how closely the ocean color at a location matches survey
-  sites where menhaden were caught. Scores above the **0.5 threshold** are classed as *present*.
-  Scores near 0.5 mean weak evidence either way. The score is a *relative ranking*, not a
-  probability: a score of 0.8 does not mean an 80% chance of catching menhaden.
-- **Two models** see the same location with different levels of color detail. The **hyperspectral**
-  model uses 172 narrow wavelengths, the fine detail that PACE newly provides. The **multispectral**
-  model uses only 5 broad wavelengths, like earlier ocean-color satellites. Comparing them tests
-  whether PACE's extra detail improves prediction. Agreement between them strengthens a result.
-
-#### Reading the figures
-- **Image patch:** a true-color view of the 36 × 36 km area around the location, which is what the
-  models analyze.
-- **Reflectance spectrum:** *remote-sensing reflectance* (Rrs) measures how much sunlight of each
-  wavelength leaves the water. It is effectively the water's color, measured precisely. The dashed
-  line is this location; the green and gray lines are averages for survey tows with and without
-  menhaden. A dashed line closer to green generally means a higher score.
-
-#### Model accuracy
-Accuracy was tested with **cross-validation**: each model was repeatedly trained on part of the survey
-data and tested on weeks it had never seen. Given one tow with menhaden and one without, the
-hyperspectral model scored the menhaden tow higher **{AUC_H:.0%}** of the time, and the multispectral
-model **{AUC_M:.0%}** of the time. Random guessing would score 50%. This is moderate skill: useful for
-research and comparison, but not precise enough for individual decisions.
+- **Low, moderate or high likelihood** summarizes the mean score of two models (0 to 1), which rates
+  how closely the ocean color at a location matches survey sites where menhaden were caught. Scores
+  rank locations relative to one another; they are not calibrated probabilities, so "high" does not
+  mean menhaden are certainly present.
+- **Why ocean color?** Turbid, sediment- and phytoplankton-rich plume water reflects more green and
+  red light than clear offshore water. These optical properties track the productive conditions
+  menhaden feed in.
+- **The reflectance spectrum** shows how much light the water reflects at each wavelength. The dashed
+  line is the selected location; the green and gray lines are mean spectra of survey tows with and
+  without menhaden.
+- **Data coverage:** cloud, land and quality flags mask pixels. Results from patches with low
+  coverage are less reliable.
+- **Model skill:** in grouped cross-validation on {N_TOWS} survey tows, the models ranked a presence
+  tow above an absence tow about **{AUC_MEAN:.0%}** of the time (ROC-AUC {AUC_MEAN:.2f}; random = 50%).
 """
 
 TECH = f"""
-| | |
+| Item | Details |
 |---|---|
-| **Models** | Convolutional neural networks (PyTorch), hyperspectral (172 bands) and multispectral (5 bands) inputs |
-| **Input** | 9 × 9-pixel patch (~36 km) of PACE OCI remote-sensing reflectance, Level-3 8-day composites, 4 km grid |
+| **Models** | Convolutional neural networks (PyTorch), hyperspectral (172 bands) and multispectral (5 bands) inputs; the headline averages the two |
+| **Input** | 9 × 9-pixel patch (~36 km) of PACE OCI remote-sensing reflectance (Rrs), Level-3 8-day composites, 4 km grid |
+| **Map** | Rrs at 555 nm (green light); brighter = more turbid, sediment- or plankton-rich water |
 | **Response** | Gulf menhaden presence/absence in SEAMAP groundfish trawls, March 2024 onward |
 | **Validation** | Grouped cross-validation (tows from the same composite kept together); mean ROC-AUC {AUC_H:.2f} (hyperspectral), {AUC_M:.2f} (multispectral) |
-| **Scores** | Output of a class-weighted model; ranks locations but is not a calibrated probability |
-| **Data quality** | Training patches required at least {LOW_COVERAGE:.0%} valid pixels |
-
-*Research prototype. Not intended for fishery management or fishing decisions.*
+| **Scores** | Output of a class-weighted model; ranks locations but is not a calibrated probability. Bands: Low < {LOW_CUT}, Moderate {LOW_CUT}–{HIGH_CUT}, High ≥ {HIGH_CUT} |
+| **Data quality** | Training patches required at least {LOW_COVERAGE:.0%} usable pixels |
 """
+
+DISCLAIMER = "*Research prototype. Not intended for fishery management or fishing decisions.*"
 
 CSS = """
 .gradio-container {max-width: 1200px !important; margin: auto;
@@ -414,7 +458,7 @@ THEME = gr.themes.Soft(
     font=[gr.themes.GoogleFont("Inter"), "Helvetica Neue", "Arial", "sans-serif"],
     font_mono=[gr.themes.GoogleFont("IBM Plex Mono"), "Menlo", "Consolas", "monospace"],
 )
-_blocks_kwargs = {"title": "Menhaden PACE Prototype"}
+_blocks_kwargs = {"title": "Menhaden Habitat from PACE"}
 _launch_kwargs = {}
 if int(gr.__version__.split(".")[0]) >= 6:                    # Gradio 6 moved theme/css to launch()
     _launch_kwargs.update(theme=THEME, css=CSS)
@@ -426,29 +470,29 @@ with gr.Blocks(**_blocks_kwargs) as demo:
     with gr.Accordion("How to interpret the results", open=False):
         gr.Markdown(HOW_TO_READ)
 
-    # Map tab first: exploring the shelf is what most users come for
     with gr.Tab("Map prediction"):
-        gr.Markdown("**1.** Select an 8-day satellite composite; weeks with a higher percentage clear "
-                    "contain less cloud. **2.** Click a location on the map (colored areas are ocean with "
-                    "usable data). The prediction appears on the right.")
+        gr.Markdown("**1. Select an 8-day PACE composite.** Composites with more usable pixels contain "
+                    "less cloud.  \n**2. Select a location on the map.** The prediction appears on the right.")
         default_comp = label_for_date("2025-06-05") or (next(iter(COMP_LABELS)) if COMP_LABELS else None)
         with gr.Row():
             with gr.Column(scale=3):
                 comp_in = gr.Dropdown(choices=list(COMP_LABELS), value=default_comp,
-                                      label="PACE 8-day composite (dates · % of study area cloud-free)")
+                                      label="PACE 8-day composite")
+                gr.Markdown("Remote-sensing reflectance at 555 nm (green light): **brighter = more turbid, "
+                            "sediment- or phytoplankton-rich water**. Gray = land, cloud or flagged pixels.")
                 map_in = gr.Image(value=map_image(COMP_LABELS[default_comp]) if default_comp else None,
-                                  label="Reflectance at 555 nm (green light). Click to select a location; gray = land, cloud, or no data",
-                                  interactive=False, elem_id="map")
+                                  show_label=False, interactive=False, elem_id="map")
                 with gr.Row():
                     lat_in = gr.Number(label="Latitude (°N)", value=29.0, minimum=LAT_S, maximum=LAT_N)
-                    lon_in = gr.Number(label="Longitude (west is negative)", value=-89.5,
+                    lon_in = gr.Number(label="Longitude (°, west is negative)", value=-89.5,
                                        minimum=LON_W, maximum=LON_E)
                     btn2 = gr.Button("Predict at this location", variant="primary")
             with gr.Column(scale=2):
                 out2_card = gr.HTML(message_card("No location selected",
-                                                 "Click the map, or enter coordinates and select "
-                                                 "<b>Predict at this location</b>."))
-        out2_fig = gr.Plot(label="Image patch and reflectance spectrum")
+                                                 "Select a location on the map, or enter coordinates and "
+                                                 "select <b>Predict at this location</b>."))
+        with gr.Accordion("Basis for the prediction", open=True):
+            out2_fig = gr.Plot(show_label=False)
 
         loc_inputs = [comp_in, lat_in, lon_in]
         loc_outputs = [out2_card, out2_fig, map_in]
@@ -457,26 +501,31 @@ with gr.Blocks(**_blocks_kwargs) as demo:
         btn2.click(predict_location, inputs=loc_inputs, outputs=loc_outputs)
         comp_in.change(on_week_change, inputs=loc_inputs, outputs=map_in)
 
+        # Examples from different seasons and parts of the shelf (skipped if that week is missing)
         examples = [[label_for_date(d), la, lo] for d, la, lo in
-                    [("2025-06-05", 29.0, -89.5), ("2024-10-25", 29.5, -93.2), ("2025-06-05", 28.2, -91.5)]]
+                    [("2025-06-05", 29.0, -89.5),      # off the Mississippi delta, early summer
+                     ("2024-10-25", 29.5, -93.2),      # western Louisiana, fall
+                     ("2025-10-25", 28.3, -91.0)]]     # mid-shelf offshore, fall
         examples = [e for e in examples if e[0] is not None]
         if examples:
             gr.Examples(examples=examples, inputs=loc_inputs, label="Example locations")
 
     with gr.Tab("Validation against survey tows"):
-        gr.Markdown("Compare the models' predictions with real SEAMAP trawl results. Select a tow; "
-                    "the app shows the predictions first, then what the survey actually caught.")
+        gr.Markdown("Compare model predictions with observed SEAMAP trawl catches. Select a tow; the app "
+                    "shows the out-of-fold prediction, then the observed outcome. Across "
+                    f"{N_TOWS} tows, cross-validated ROC-AUC was {AUC_MEAN:.2f} (random = 0.50).")
         with gr.Row():
             with gr.Column(scale=3):
-                year_in = gr.Dropdown(["All years"] + TOW_YEARS, value="All years", label="Year")
-                tow = gr.Dropdown(choices=list(TOW_LABELS), label="Survey tow (date · station · location)")
+                year_in = gr.Dropdown(["All years"] + TOW_YEARS, value="All years", label="Survey year")
+                tow = gr.Dropdown(choices=list(TOW_LABELS), label="Survey tow (date · location, station)")
                 with gr.Row():
                     rand_btn = gr.Button("Random tow")
                     btn1 = gr.Button("Predict", variant="primary")
             with gr.Column(scale=2):
                 out1_card = gr.HTML(message_card("No tow selected",
-                                                 "Choose a tow from the list, or select <b>Random tow</b>."))
-        out1_fig = gr.Plot(label="Image patch and reflectance spectrum")
+                                                 "Choose a survey tow from the list, or select <b>Random tow</b>."))
+        with gr.Accordion("Basis for the prediction", open=True):
+            out1_fig = gr.Plot(show_label=False)
 
         year_in.change(filter_tows, inputs=year_in, outputs=tow)
         rand_btn.click(random_tow, inputs=year_in, outputs=tow).then(
@@ -485,6 +534,7 @@ with gr.Blocks(**_blocks_kwargs) as demo:
 
     with gr.Accordion("Methods (technical details)", open=False):
         gr.Markdown(TECH)
+    gr.Markdown(DISCLAIMER)
 
 if __name__ == "__main__":
     demo.launch(**_launch_kwargs)
