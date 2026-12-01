@@ -404,14 +404,28 @@ def on_week_change(comp_label, lat, lon):
 
 # --- Text blocks ----------------------------------------------------------------
 INTRO = (
-    "# Gulf Menhaden Habitat from PACE Ocean Color\n"
-    "Gulf menhaden (*Brevoortia patronus*) are planktivorous, schooling fish concentrated on the "
-    "Louisiana–Mississippi shelf, where Mississippi and Atchafalaya river plumes deliver nutrients that "
-    "fuel phytoplankton growth. This tool uses hyperspectral ocean-color data from NASA's PACE satellite "
-    "and convolutional neural networks to estimate how closely conditions at a location resemble sites "
-    "where SEAMAP survey trawls caught menhaden.\n\n"
-    f"**Research prototype.** Cross-validated skill is moderate (ROC-AUC ≈ {AUC_MEAN:.2f}; random = 0.50), "
-    "so results indicate relative habitat similarity, not a forecast of catch."
+    "# Predicting Gulf Menhaden Presence Using PACE Hyperspectral Data and CNNs\n\n"
+    "This exploratory project investigates the potential of NASA's PACE "
+    "hyperspectral ocean color data and convolutional neural networks (CNNs) "
+    "for predicting Gulf menhaden presence.\n\n"
+
+    "### Research Motivation\n"
+    "- Supports upcoming PhD research in fisheries science.\n"
+    "- Assesses the feasibility of linking ocean color to species occurrence.\n"
+    "- Establishes a foundation for future comparisons of hyperspectral "
+    "and multispectral data.\n\n"
+
+    "### Gulf Menhaden\n"
+    "Gulf menhaden (*Brevoortia patronus*) are ecologically and economically "
+    "important forage fish that depend on productive, plankton-rich coastal "
+    "waters, such as those of the Louisiana–Mississippi Shelf.\n\n"
+
+    "### Exploratory Research Prototype\n"
+    "This tool serves as a preliminary proof of concept rather than an "
+    "operational predictive model. "
+    f"Cross-validated ROC-AUC is {AUC_MEAN:.2f} (random baseline = 0.50). "
+    "**Results are exploratory and should not be interpreted as reliable "
+    "predictions of species presence or catch.**"
 )
 
 HOW_TO_READ = f"""
