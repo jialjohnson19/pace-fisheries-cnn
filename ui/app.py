@@ -537,4 +537,4 @@ with gr.Blocks(**_blocks_kwargs) as demo:
     gr.Markdown(DISCLAIMER)
 
 if __name__ == "__main__":
-    demo.launch(**_launch_kwargs)
+    demo.launch(share=True, **_launch_kwargs)
