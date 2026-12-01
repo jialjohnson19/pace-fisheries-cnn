@@ -405,6 +405,7 @@ def on_week_change(comp_label, lat, lon):
 # --- Text blocks ----------------------------------------------------------------
 INTRO = (
     "# Gulf Menhaden Habitat Exploration from PACE Ocean Color\n"
+    "### Research Overview\n"
     "Gulf menhaden (*Brevoortia patronus*) are planktivorous, schooling fish concentrated on the "
     "Louisiana–Mississippi shelf, where Mississippi and Atchafalaya river plumes deliver nutrients that "
     "fuel phytoplankton growth. This tool uses hyperspectral ocean-color data from NASA's PACE satellite "
@@ -412,17 +413,14 @@ INTRO = (
     "where SEAMAP survey trawls caught menhaden.\n\n"
 
     "### Research Motivation\n"
-    "- Supports upcoming PhD research in fisheries science.\n"
-    "- Assesses the feasibility of linking ocean color to species occurrence.\n"
-    "- Establishes a foundation for future comparisons of hyperspectral "
-    "and multispectral data.\n\n"
-    
+    "- Supports future PhD research in fisheries science.\n"
+    "- Explores the feasibility of using satellite ocean-color data to predict species occurrence.\n"
+    "- Establishes a foundation for comparing hyperspectral and multispectral data.\n"
+    "- Serves as the final project for Applied Machine Learning II in the M.S. Applied Data Science program.\n"
+
     "### Exploratory Research Prototype\n"
-    "This tool serves as a preliminary proof of concept rather than an "
-    "operational predictive model. "
     f"Cross-validated ROC-AUC is {AUC_MEAN:.2f} (random baseline = 0.50). "
-    "**Results are exploratory and should not be interpreted as reliable "
-    "predictions of species presence or catch.**"
+    "Results are exploratory."
 )
 
 HOW_TO_READ = f"""
