@@ -1,3 +1,10 @@
+---
+title: PACE_Menhaden_CNN
+app_file: ui/app.py
+sdk: gradio
+sdk_version: 6.32.0
+python_version: "3.12"
+---
 # PACE Fisheries CNN
 
 Predicting Gulf menhaden (*Brevoortia patronus*) presence/absence on the Louisiana–Mississippi shelf from NASA PACE ocean color data with a convolutional neural network (PyTorch). The project compares hyperspectral (172-band) and simulated multispectral (5-band, VIIRS-like) inputs, evaluates them against a logistic regression baseline, and serves predictions through an interactive Gradio app.
