@@ -294,6 +294,28 @@ def pixel_to_lonlat(x, y, width, height):
     return round(lat, 3), round(lon, 3)
 
 
+def tow_composite(row):
+    """Path of the 8-day composite a tow was matched to (same file the model used)."""
+    if COMPS.empty:
+        return None
+    stem = Path(str(row["pace_file"])).name.replace("_shelf.nc", "").replace(".nc", "")
+    for p in COMPS["path"]:
+        if p.name.replace("_shelf.nc", "").replace(".nc", "") == stem:
+            return p
+    return find_composite(COMPS, row["START_DATE"])
+
+
+def tow_map(pidx):
+    """Same map as the Map prediction tab: the tow's composite with its 9 × 9 patch in red."""
+    row = META_BY_IDX.loc[pidx]
+    return map_image(tow_composite(row), float(row["DECSLAT"]), float(row["DECSLON"]))
+
+
+def locate_tow(label):
+    """Map follows the tow dropdown (outcome stays hidden until Predict)."""
+    return tow_map(TOW_LABELS[label]) if label else None
+
+
 # --- Tab 2: test against real survey tows --------------------------------------
 def filter_tows(year):
     choices = [k for k in TOW_LABELS if year == "All years" or k.split(" · ")[0].endswith(year)]
@@ -307,7 +329,7 @@ def random_tow(year):
 
 def predict_tow(label):
     if not label:
-        return message_card("No tow selected", "Choose a survey tow from the list, or select <b>Random tow</b>."), None
+        return message_card("No tow selected", "Choose a survey tow from the list, or select <b>Random tow</b>."), None, None
     pidx = TOW_LABELS[label]
     row = META_BY_IDX.loc[pidx]
     p_h, valid = run_model("hyper", X_HYPER[pidx])
@@ -348,7 +370,8 @@ def predict_tow(label):
             f"PACE composite: <code>{row['pace_file']}</code>",
             "Correct/incorrect uses a 0.5 threshold on the mean out-of-fold score"]
     return (result_card(score, valid, looks_like(X_HYPER[pidx], WL), middle, rows),
-            patch_figure(X_HYPER[pidx], WL))
+            patch_figure(X_HYPER[pidx], WL),
+            tow_map(pidx))
 
 
 # --- Tab 1: map prediction at any location on the shelf ------------------------
@@ -530,6 +553,10 @@ with gr.Blocks(**_blocks_kwargs) as demo:
                 with gr.Row():
                     rand_btn = gr.Button("Random tow")
                     btn1 = gr.Button("Predict", variant="primary")
+                gr.Markdown("Remote-sensing reflectance at 555 nm (green light): **brighter = more turbid, "
+                            "sediment- or phytoplankton-rich water**. Gray = land, cloud or flagged pixels.")
+                out1_map = gr.Image(value=map_image(COMP_LABELS[default_comp]) if default_comp else None,
+                                    show_label=False, interactive=False)
             with gr.Column(scale=2):
                 out1_card = gr.HTML(message_card("No tow selected",
                                                  "Choose a survey tow from the list, or select <b>Random tow</b>."))
@@ -537,9 +564,10 @@ with gr.Blocks(**_blocks_kwargs) as demo:
             out1_fig = gr.Plot(show_label=False)
 
         year_in.change(filter_tows, inputs=year_in, outputs=tow)
+        tow.change(locate_tow, inputs=tow, outputs=out1_map)        # map follows the dropdown
         rand_btn.click(random_tow, inputs=year_in, outputs=tow).then(
-            predict_tow, inputs=tow, outputs=[out1_card, out1_fig])
-        btn1.click(predict_tow, inputs=tow, outputs=[out1_card, out1_fig])
+            predict_tow, inputs=tow, outputs=[out1_card, out1_fig, out1_map])
+        btn1.click(predict_tow, inputs=tow, outputs=[out1_card, out1_fig, out1_map])
 
     with gr.Accordion("Methods (technical details)", open=False):
         gr.Markdown(TECH)
